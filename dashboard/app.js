@@ -58,7 +58,15 @@
       card('Farm verdicts', `${vc.Farm}<small> farm</small> ${vc.Marginal}<small> marginal</small>`, `${vc.Watch} watch, at ${usd(state.dep)} for ${M.CFG.months} months net of gas and risk`),
       card('#1 implied', esc(top.name), `${usd(top.implied)} = ${usd(top.value)} &times; ${pct(top.odds)} odds`),
     ].join('');
-    $('formula').innerHTML = `<b>Implied value</b> = <span class="f1">value if launched</span> (robust size curve: ln&nbsp;mcap on ${v.terms.map((t) => TERM[t]).join(', ')}) &times; <span class="f2">launch odds</span> (logit, does a look-alike record a token: ${o.terms.map((t) => TERM[t]).join(', ')}). Each term was kept only because it lowered the 5-fold held-out error; no protocol name appears in the model.`;
+    const traded = R.accounting[2][1] + R.accounting[3][1], ageC = (R.odds.by_term.age || [0])[0];
+    $('formula').innerHTML = `<div><b>Implied value</b> = <span class="f1">value if launched</span> (robust size curve, ln&nbsp;mcap on ${v.terms.map((t) => TERM[t]).join(', ')}) &times; <span class="f2">launch odds</span> (logit on ${o.terms.map((t) => TERM[t]).join(', ')}). Terms stay only if they lower the 5-fold held-out error; no name is hardcoded.</div>
+      <ol class="brief">${[
+        ['Radar', `${R.watch_n}/${R.watch_n} watchlist + ${rows.length - R.watch_n} early rows; ${traded} protocols whose token trades are kept off the board as comps`],
+        ['Value', `from the snapshot alone: TVL, 7-day growth and days tracked with no token (${ageC >= 0 ? '+' : ''}${ageC.toFixed(2)}/SD on the odds)`],
+        ['Farm plans', `every step priced in transactions, dollars and minutes; net and net per hour on your deposit`],
+        ['Page', `sort any column, 7 filters, a detail view per protocol, CSV`],
+        ['Proof', `the page refits the model and matches board.json: ${checks().filter((c) => c[1]).length}/6 checks`],
+      ].map((b) => `<li><b>${b[0]}</b> ${b[1]}</li>`).join('')}</ol>`;
     const total = R.total, cls = ['a1', 'a2', 'a3', 'a4', 'a5'];
     $('ledgerbar').innerHTML = `<div class="bar">${R.accounting.map((a, i) => `<span class="${cls[i]}" style="width:${(a[1] / total) * 100}%" title="${esc(a[0])}: ${a[1]}"></span>`).join('')}</div><div class="legend">${R.accounting.map((a, i) => `<span><i class="${cls[i]}"></i>${esc(a[0])} <b>${a[1]}</b></span>`).join('')}<span class="mute">= ${total} of ${total}</span></div>`;
     const tabs = [['board', 'Board'], ['detail', 'Detail'], ['model', 'Model & tests'], ['ledger', `Ledger (${total})`], ['comps', `Priced peers (${R.peers.length})`]];
@@ -143,10 +151,11 @@
           <h2>Nearest priced peers</h2><table class="mini"><tr><th>Peer</th><th class="n">TVL</th><th class="n">Mcap</th><th class="n">Mcap/TVL</th></tr>${r.peers.map((q) => `<tr><td>${esc(q.name)} <small class="mute">${esc(q.fam)}</small></td><td class="n">${usd(q.tvl)}</td><td class="n">${usd(q.mcap)}</td><td class="n">${q.ratio.toFixed(2)}&times;</td></tr>`).join('')}</table>
         </section>
         <section class="card"><h2>Farm plan on ${esc(plan.chain)} <span class="vd ${plan.verdict}">${plan.verdict}</span></h2>
-          <div class="econ">${[['Deposit', usd(plan.deposit)], ['Expected drop', usd(plan.gross)], ['Gas, ' + plan.txs + ' txs', '-' + usd(plan.gas)], ['Risk hurdle ' + pct(r.hurdle, 1) + '/yr', '-' + usd(plan.risk)], ['Net, ' + M.CFG.months + ' months', `<span class="${plan.net >= 0 ? 'up' : 'down'}">${plan.net >= 0 ? '+' : '-'}${usd(Math.abs(plan.net))}</span>`], ['Break-even deposit', plan.break_even ? usd(plan.break_even) : 'never']].map((e) => `<div><span>${e[0]}</span><b>${e[1]}</b></div>`).join('')}</div>
-          <ol class="steps">${plan.steps.map((s) => `<li>${esc(s)}</li>`).join('')}</ol>
-          <h2>Sensitivity: expected drop on ${usd(plan.deposit)}</h2><table class="mini"><tr><th>Airdrop share \\ odds</th>${odds.map((m) => `<th class="n">${pct(Math.min(1, r.odds * m))}</th>`).join('')}</tr>
-          ${shares.map((s) => `<tr><td>${pct(s)} of launch value</td>${odds.map((m) => { const g = Math.min(1, r.odds * m) * r.value * s / r.tvl * plan.deposit * M.CFG.months / 12; return `<td class="n${g - plan.gas - plan.risk >= 0 ? ' up' : ''}">${usd(g)}</td>`; }).join('')}</tr>`).join('')}</table>
+          <div class="econ">${[['Deposit', usd(plan.deposit)], ['Expected drop', usd(plan.gross)], ['Gas, ' + plan.txs + ' txs', '-' + usd(plan.gas)], ['Risk hurdle ' + pct(r.hurdle, 1) + '/yr', '-' + usd(plan.risk)], ['Your time', M.mins(plan.minutes)], ['Net, ' + M.CFG.months + ' months', `<span class="${plan.net >= 0 ? 'up' : 'down'}">${plan.net >= 0 ? '+' : '-'}${usd(Math.abs(plan.net))}</span> <small>${plan.per_hour >= 0 ? '+' : '-'}${usd(Math.abs(plan.per_hour))}/h</small>`]].map((e) => `<div><span>${e[0]}</span><b>${e[1]}</b></div>`).join('')}</div>
+          <table class="mini plan"><tr><th>#</th><th>Step</th><th class="n">Txs</th><th class="n">Cost</th><th class="n">Time</th></tr>${plan.plan.map((x, i) => `<tr><td>${i + 1}</td><td>${esc(x.act)}</td><td class="n">${x.txs}</td><td class="n">${usd(x.cost)}</td><td class="n">${M.mins(x.min)}</td></tr>`).join('')}<tr class="tot"><td></td><td>Total over ${M.CFG.months} months</td><td class="n">${plan.txs}</td><td class="n">${usd(plan.gas)}</td><td class="n">${M.mins(plan.minutes)}</td></tr></table>
+          <ol class="steps" start="${plan.plan.length + 1}">${plan.steps.slice(plan.plan.length).map((x) => `<li>${esc(x)}</li>`).join('')}</ol>
+          <h2>Sensitivity: expected drop on ${usd(plan.deposit)}</h2><table class="mini"><tr><th>Airdrop share of supply \\ odds</th>${odds.map((m) => `<th class="n">${pct(Math.min(1, r.odds * m))}</th>`).join('')}</tr>
+          ${shares.map((s) => `<tr><td>${pct(s)} (FDV = value / ${pct(M.CFG.float)} float)</td>${odds.map((m) => { const g = Math.min(1, r.odds * m) * r.value / M.CFG.float * s / r.tvl * plan.deposit * M.CFG.months / 12; return `<td class="n${g - plan.gas - plan.risk >= 0 ? ' up' : ''}">${usd(g)}</td>`; }).join('')}</tr>`).join('')}</table>
           <p class="note">Green cells clear gas plus the risk hurdle. Change your deposit on the board; it carries here.</p>
         </section></div>`;
   }
@@ -180,7 +189,7 @@
       <section class="card"><h2>Launch odds: does a look-alike record a token?</h2><p>Ridge logistic regression over the ${o.n} comparable protocols (${pct(o.rate)} record a token). Held out over the same folds: AUC ${o.auc.toFixed(3)}, Brier ${o.brier.toFixed(3)} against ${o.base_brier.toFixed(3)} for the base rate. ${oddsReading()}</p>
         ${testTable(o.tests, 'log loss', (x) => x.toFixed(4))}
         <h2>Calibration, held out</h2>${calibration()}
-        <h2>Farm economics, stated</h2><p>Airdrop pool = ${pct(M.CFG.airdrop_share)} of value if launched; your share is pro rata to TVL over ${M.CFG.months} of 12 months; gas from a per-chain table at the cheapest chain listed; risk hurdle by family: ${M.FAMILIES.map((f) => `${esc(f[0])} ${pct(f[2], 1)}`).join(', ')}, other 2.5%. Farm = net positive and drop yield above twice the hurdle; Marginal = net positive; Watch otherwise.</p></section></div>`;
+        <h2>Farm economics, stated</h2><p>Airdrop pool = ${pct(M.CFG.airdrop_share)} of supply, with launch FDV = value if launched / ${pct(M.CFG.float)} float; your share is pro rata to TVL over ${M.CFG.months} of 12 months; gas from a per-chain table at the cheapest chain listed; risk hurdle by family: ${M.FAMILIES.map((f) => `${esc(f[0])} ${pct(f[2], 1)}`).join(', ')}, other 2.5%. Farm = net positive and drop yield above twice the hurdle; Marginal = net positive; Watch otherwise.</p></section></div>`;
   }
   function renderLedger() {
     const q = state.q.toLowerCase(), byslug = new Map(rows.map((r) => [r.slug, r])), peerSet = new Set(R.peers.map((p) => p.slug)), aside = new Map(R.aside.map((a) => [a.slug, a.aside]));

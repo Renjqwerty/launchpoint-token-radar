@@ -9,7 +9,7 @@
   'use strict';
   const CFG = {
     seed: 20261114, folds: 5, repeats: 3, boot: 120, ridge: 0.6,
-    airdrop_share: 0.10, months: 6, deposit: 10000, carry: 0.043,
+    airdrop_share: 0.10, float: 0.25, months: 6, deposit: 10000, carry: 0.043,
   };
   const EXCL_CAT = ['Bridge', 'Canonical Bridge', 'Liquid Staking', 'Liquid Restaking', 'Restaked BTC', 'CEX'];
   const EXCH = /^(Binance|Coinbase|Bybit|Kraken|Bitget|OKX|Bitfinex|Gemini)\b/i;
@@ -159,31 +159,37 @@
   /* ---------- farm economics ---------- */
   function farmChain(chains) { let best = null; for (const c of chains) { const g = GAS[c] ?? 0.25; if (!best || g < best.gas) best = { chain: c, gas: g }; } return best || { chain: 'its chain', gas: 0.25 }; }
   const usd = (v) => (v >= 1e9 ? '$' + (v / 1e9).toFixed(2) + 'B' : v >= 1e6 ? '$' + (v / 1e6).toFixed(1) + 'M' : v >= 1e3 ? '$' + (v / 1e3).toFixed(1) + 'k' : '$' + v.toFixed(v < 10 ? 2 : 0));
+  const mins = (m) => (m >= 60 ? Math.floor(m / 60) + ' h' + (m % 60 ? ' ' + (m % 60) + ' min' : '') : m + ' min');
+  /** A costed plan: every step carries its transactions, dollars and minutes; totals and net come from them. */
   function farmPlan(r, deposit) {
-    const fc = farmChain(r.chains), D = deposit || CFG.deposit, M = CFG.months;
-    const pool = r.value * CFG.airdrop_share, dropApr = r.odds * pool / r.tvl;
-    const txs = 6, gas = txs * fc.gas, gross = D * dropApr * M / 12, risk = D * r.hurdle * M / 12, net = gross - gas - risk;
-    const edge = dropApr - r.hurdle, breakEven = edge > 0 ? gas / (edge * M / 12) : null;
-    const verdict = net > 0 && dropApr > 2 * r.hurdle ? 'Farm' : net > 0 ? 'Marginal' : 'Watch';
-    const minutes = 15 + 10 + 5 * 26 + 10 + 10;
-    const act = {
-      'Vaults & curators': `Deposit the stablecoin into a vault ${r.name} runs or curates on ${fc.chain} (approve + deposit, 2 txs, ~${usd(2 * fc.gas)}, 10 min). Pick its largest vault: deeper vaults carried most of ${usd(r.tvl)} TVL and are the ones a points program would count first.`,
-      'Lending & CDP': `Supply the stablecoin to ${r.name} on ${fc.chain} and borrow nothing, or borrow under 30% LTV if the market rewards borrowers (approve + supply, 2 txs, ~${usd(2 * fc.gas)}, 10 min). A low LTV keeps liquidation risk near zero.`,
-      RWA: `Complete ${r.name}'s onboarding if it asks for KYC (one-off, ~20 min), then subscribe to its main tokenised product on ${fc.chain} (approve + subscribe, 2 txs, ~${usd(2 * fc.gas)}). RWA yield usually covers the carry, so the airdrop is upside.`,
-      'DEX & perps': `Provide liquidity to ${r.name}'s deepest stable pair, or trade with low leverage, on ${fc.chain} (approve + add liquidity, 2 txs, ~${usd(2 * fc.gas)}, 10 min). Volume-based points favour steady weekly activity over one large trade; budget impermanent loss at ~${(r.hurdle * 100).toFixed(1)}%/yr.`,
-      'Restaking & staking': `Stake or restake through ${r.name} on ${fc.chain} (approve + stake, 2 txs, ~${usd(2 * fc.gas)}, 10 min) and note the unbonding period before you size the position: exits can take days.`,
-      'Infra & chains': `Use ${r.name} on ${fc.chain} the way its users do: bridge in, run a few real transactions a week, keep a balance there (2 txs to start, ~${usd(2 * fc.gas)}, 15 min). Activity spread over months tends to count more than size.`,
-      Other: `Open a position with ${r.name}'s main product on ${fc.chain} (approve + deposit, 2 txs, ~${usd(2 * fc.gas)}, 10 min), sized so a full loss stays inside your risk budget.`,
+    const fc = farmChain(r.chains), D = deposit || CFG.deposit, M = CFG.months, g = fc.gas, weeks = Math.round(M * 52 / 12);
+    // airdrop = share of total supply; launch FDV = launch mcap / float
+    const pool = r.value / CFG.float * CFG.airdrop_share, dropApr = r.odds * pool / r.tvl;
+    const gross = D * dropApr * M / 12, risk = D * r.hurdle * M / 12;
+    const verb = {
+      'Vaults & curators': [`Deposit the USDC into the largest vault ${r.name} runs or curates on ${fc.chain}: the deepest vault holds most of its ${usd(r.tvl)} TVL and is the one a points program counts first`, 2, 10],
+      'Lending & CDP': [`Supply the USDC to ${r.name} on ${fc.chain}; borrow nothing, or under 30% LTV only if borrowers earn points, so liquidation risk stays near zero`, 2, 10],
+      RWA: [`Pass ${r.name}'s onboarding (KYC if asked, one-off) and subscribe to its main tokenised product on ${fc.chain}; its own yield covers the carry, the drop is upside`, 2, 30],
+      'DEX & perps': [`Provide liquidity to ${r.name}'s deepest stable pair on ${fc.chain}, or trade small with low leverage; budget impermanent loss at ~${(r.hurdle * 100).toFixed(1)}%/yr`, 2, 15],
+      'Restaking & staking': [`Stake or restake through ${r.name} on ${fc.chain}; read the unbonding period first, exits can take days`, 2, 15],
+      'Infra & chains': [`Use ${r.name} on ${fc.chain} as its users do: bridge in, keep a balance and make real transactions`, 2, 20],
+      Other: [`Open a position in ${r.name}'s main product on ${fc.chain}, sized so a full loss stays inside your risk budget`, 2, 15],
     }[r.fam];
-    const steps = [
-      `Fund a fresh wallet on ${fc.chain} with ${usd(D)} in USDC plus ~${usd(Math.max(1, 3 * fc.gas))} of gas (bridge or exchange withdrawal, 1-2 txs, ~15 min). ${fc.chain} is the cheapest of its ${r.chains.length} chain${r.chains.length > 1 ? 's' : ''} at ~${usd(fc.gas)} a transaction.`,
-      act,
-      `Hold ${M} months and check weekly for a points page, a season announcement or a token form (5 min a week, $0). Its TVL moved ${r.g7 == null ? 'n/a' : (r.g7 > 0 ? '+' : '') + r.g7.toFixed(1) + '%'} last week; a falling TVL means a larger pro-rata share for those who stay.`,
-      `Expected airdrop on ${usd(D)} over ${M} months: ${usd(gross)} (odds ${(r.odds * 100).toFixed(0)}% x ${(CFG.airdrop_share * 100).toFixed(0)}% of a ${usd(r.value)} launch, pro rata to ${usd(r.tvl)} TVL) against ${usd(gas)} gas and ${usd(risk)} risk hurdle: net ${net >= 0 ? '+' : '-'}${usd(Math.abs(net))}, verdict ${verdict}.`,
-      breakEven ? `Size it: the plan breaks even from ${usd(breakEven)} deposited; below that the ${txs} transactions eat the expected drop. Keep it under 5% of your portfolio, the contract risk does not shrink with size.` : `Size it small: the expected drop (${(dropApr * 100).toFixed(2)}%/yr) does not clear its ${(r.hurdle * 100).toFixed(1)}%/yr risk hurdle, so only farm it with capital already parked on ${fc.chain}, under 2% of your portfolio.`,
-      `Exit (withdraw + bridge out, 2 txs, ~${usd(2 * fc.gas)}, 10 min) if TVL falls 30% in a week, the team ships a token without a user allocation, or ${M} months pass with no points program.`,
-    ];
-    return { chain: fc.chain, gas_per_tx: fc.gas, txs, gas, gross, risk, net, drop_apr: dropApr, break_even: breakEven, verdict, minutes, deposit: D, steps };
+    const plan = [
+      [`Fund a fresh wallet on ${fc.chain}, the cheapest of its ${r.chains.length} chain${r.chains.length > 1 ? 's' : ''} at ~${usd(g)} a transaction, with ${usd(D)} USDC plus gas (bridge or exchange withdrawal)`, 1, 15],
+      verb,
+      [`Top up once a month so the position keeps a steady points balance${r.fam === 'DEX & perps' || r.fam === 'Infra & chains' ? ' and a weekly activity streak' : ''}`, M, 5 * M],
+      [`Check weekly for a points page, season or token form; last week its TVL moved ${r.g7 == null ? 'n/a' : (r.g7 > 0 ? '+' : '') + r.g7.toFixed(1) + '%'}, and a falling TVL raises the pro-rata share of those who stay`, 0, 5 * weeks],
+      [`Exit (withdraw and bridge out) if TVL falls 30% in a week, the token ships with no user allocation, or ${M} months pass with no points program`, 2, 15],
+    ].map(([act, txs, min]) => ({ act, txs, cost: txs * g, min }));
+    const txs = plan.reduce((a, x) => a + x.txs, 0), gas = plan.reduce((a, x) => a + x.cost, 0), minutes = plan.reduce((a, x) => a + x.min, 0);
+    const net = gross - gas - risk, perHour = net / (minutes / 60), edge = dropApr - r.hurdle, breakEven = edge > 0 ? gas / (edge * M / 12) : null;
+    const verdict = net > 0 && dropApr > 2 * r.hurdle ? 'Farm' : net > 0 ? 'Marginal' : 'Watch';
+    const steps = plan.map((x) => `${x.act}. Cost: ${x.txs ? x.txs + ' tx, ~' + usd(x.cost) : '$0'}; time: ${mins(x.min)}.`).concat([
+      `Payoff on ${usd(D)} over ${M} months: expected drop ${usd(gross)} (${(r.odds * 100).toFixed(0)}% odds x ${(CFG.airdrop_share * 100).toFixed(0)}% of a ${usd(r.value / CFG.float)} launch FDV, pro rata to ${usd(r.tvl)} TVL) minus ${usd(gas)} gas and ${usd(risk)} risk hurdle = net ${net >= 0 ? '+' : '-'}${usd(Math.abs(net))}, ${perHour >= 0 ? '+' : '-'}${usd(Math.abs(perHour))} per hour of your time: ${verdict}.`,
+      breakEven ? `Size: break-even from ${usd(breakEven)} deposited; keep it under 5% of your portfolio, contract risk does not shrink with size.` : `Size: the drop yield (${(dropApr * 100).toFixed(2)}%/yr) does not clear its ${(r.hurdle * 100).toFixed(1)}%/yr risk hurdle; farm it only with capital already parked on ${fc.chain}, under 2% of your portfolio.`,
+    ]);
+    return { chain: fc.chain, gas_per_tx: g, plan, txs, gas, gross, risk, net, per_hour: perHour, drop_apr: dropApr, break_even: breakEven, verdict, minutes, deposit: D, steps };
   }
 
   /* ---------- the whole radar ---------- */
@@ -243,6 +249,6 @@
   }
   /** FNV-1a over the ranked slugs and values: the page shows it beside main.ts's own. */
   function digest(rows) { let h = 0x811c9dc5; for (const ch of rows.map((r) => r.rank + ':' + r.slug + ':' + r.implied_value_usd).join('|')) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619) >>> 0; } return h.toString(16).padStart(8, '0'); }
-  const api = { CFG, buildRadar, boardRows, farmPlan, digest, usd, FAMILIES, TERMS: Object.keys(TERMS) };
+  const api = { mins, CFG, buildRadar, boardRows, farmPlan, digest, usd, FAMILIES, TERMS: Object.keys(TERMS) };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.RadarModel = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
