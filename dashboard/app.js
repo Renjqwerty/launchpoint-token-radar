@@ -106,6 +106,7 @@
         <div class="acts"><button id="f-reset">Reset</button><button id="f-csv">CSV</button></div>
       </div>
       <div class="count"><b>${list.length}</b> of ${rows.length} rows ${active.length ? active.map((a) => `<span class="chip" data-clear="${a[0]}">${esc(a[1])} &times;</span>`).join('') : '<span class="mute">no filter</span>'}<span class="mute right">click a row for its detail and farm plan &middot; click a header to sort</span></div>
+      ${radarMap(list)}
       <table class="board"><thead><tr>${th('rank', 'Rank', 'n')}<th>Protocol</th>${th('tvl', 'TVL', 'n')}${th('g7', '7d', 'n')}${th('age', 'Days, no token', 'n')}${th('value', 'Value if launched', 'n')}${th('odds', 'Odds', 'n')}${th('implied', 'Implied value &middot; p10-p90', 'n wide')}${th('verdict', `Farm at ${usd(state.dep)}`)}</tr></thead>
       <tbody>${list.map(({ r, plan }) => `<tr data-p="${esc(r.slug)}">
         <td class="n rk"><b>${r.rank}</b><small>${r.rankLo}-${r.rankHi}</small></td>
@@ -121,6 +122,16 @@
     on('f-min', 'change', (e) => setState({ min: +e.target.value })); on('f-dep', 'change', (e) => setState({ dep: +e.target.value }));
     on('f-reset', 'click', () => setState({ q: '', fam: '', chain: '', verdict: '', scope: '', min: 0, sort: 'rank:asc' }));
     on('f-csv', 'click', () => downloadCsv(list));
+  }
+  /** The radar map: launch odds across, value if launched up (log); dashed curves are equal implied value. */
+  function radarMap(list) {
+    const W = 1392, H = 210, L = 56, B = 22, vs = rows.map((r) => Math.log10(r.value)), y0 = Math.floor(Math.min(...vs) * 2) / 2, y1 = Math.ceil(Math.max(...vs) * 2) / 2;
+    const sx = (o) => L + o * (W - L - 150), sy = (v) => H - B - (v - y0) / (y1 - y0) * (H - B - 10), maxT = Math.max(...rows.map((r) => r.tvl));
+    const iso = [1e6, 5e6, 2e7].map((iv) => { const pts = []; for (let o = 0.02; o <= 1.001; o += 0.02) { const v = Math.log10(iv / o); if (v >= y0 && v <= y1) pts.push(sx(o).toFixed(1) + ',' + sy(v).toFixed(1)); } return pts.length ? `<polyline points="${pts.join(' ')}" class="iso"/><text x="${+pts[0].split(',')[0] + 4}" y="${+pts[0].split(',')[1] + 12}" class="isol">${usd(iv)}</text>` : ''; }).join('');
+    const ax = [0, 0.25, 0.5, 0.75, 1].map((o) => `<text x="${sx(o)}" y="${H - 6}" class="ax">${pct(o)}</text>`).join('') + [...Array(Math.round((y1 - y0) * 2) + 1).keys()].filter((i) => i % 2 === 0).map((i) => `<text x="4" y="${sy(y0 + i / 2) + 3}" class="ax">${usd(10 ** (y0 + i / 2))}</text>`).join('');
+    const top = new Set(list.slice().sort((a, b) => a.r.rank - b.r.rank).slice(0, 5).map((x) => x.r.slug));
+    const dots = list.slice().sort((a, b) => b.r.tvl - a.r.tvl).map(({ r, plan }) => `<g data-p="${esc(r.slug)}"><circle cx="${sx(r.odds).toFixed(1)}" cy="${sy(Math.log10(r.value)).toFixed(1)}" r="${(3 + 11 * Math.sqrt(r.tvl / maxT)).toFixed(1)}" class="dt ${plan.verdict}${r.watch ? ' w' : ''}"><title>#${r.rank} ${esc(r.name)}: odds ${pct(r.odds)}, value if launched ${usd(r.value)}, TVL ${usd(r.tvl)}, ${plan.verdict}</title></circle>${top.has(r.slug) ? `<text x="${(sx(r.odds) + 8).toFixed(1)}" y="${(sy(Math.log10(r.value)) + (r.rank % 2 ? -7 : 14)).toFixed(1)}" class="lb">${r.rank}. ${esc(r.name)}</text>` : ''}</g>`).join('');
+    return `<div class="map"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Radar map of the filtered rows">${iso}${ax}${dots}<text x="${W - 140}" y="20" class="ax">size TVL, ring watchlist</text></svg><div class="mapcap"><b>Radar map</b> odds &rarr;, value if launched &uarr;, dashed = equal implied value, colour = verdict (teal farm, amber marginal, grey watch). Click a dot.</div></div>`;
   }
   function downloadCsv(list) {
     const head = ['rank', 'slug', 'name', 'tvl_usd', 'change_7d', 'value_if_launched', 'odds', 'implied_value_usd', 'p10', 'p90', 'verdict', 'net_usd'];
