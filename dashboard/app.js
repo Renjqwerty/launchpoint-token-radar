@@ -8,7 +8,7 @@
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const usd = M.usd, pct = (v, d = 0) => (v * 100).toFixed(d) + '%';
   const sgn = (v) => (v == null ? '<span class="mute">n/a</span>' : `<span class="${v >= 0 ? 'up' : 'down'}">${v >= 0 ? '+' : ''}${v.toFixed(1)}%</span>`);
-  const TERM = { size: 'TVL (log)', age: 'Days tracked, no token', growth: '7-day TVL growth', chains: 'Chain count', family: 'Category family', category: 'Category', chain: 'Chain presence' };
+  const TERM = { size: 'TVL (log)', age: 'Days tracked, no token', growth: '7-day TVL growth', chains: 'Chain count', tracked: 'Years tracked, no token (linear)', curve: 'Size x age curvature', family: 'Category family', category: 'Category', chain: 'Chain presence' };
   const VERDICT_ORDER = { Farm: 0, Marginal: 1, Watch: 2 };
 
   let R, rows, state = {};

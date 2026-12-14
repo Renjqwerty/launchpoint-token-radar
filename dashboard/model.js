@@ -108,7 +108,7 @@
   }
   const TERMS = {
     size: (r) => [r.f.size], age: (r) => [r.f.age, r.f.unknownAge], growth: (r) => [r.f.growth],
-    chains: (r) => [r.f.chains], family: (r) => FAMILIES.map((f) => (r.fam === f[0] ? 1 : 0)),
+    chains: (r) => [r.f.chains], tracked: (r) => [r.age / 365], curve: (r) => [r.f.size * r.f.size / 20, r.f.age * r.f.age, r.f.size * r.f.age / 5], family: (r) => FAMILIES.map((f) => (r.fam === f[0] ? 1 : 0)),
     category: (r) => CATS.map((c) => (r.p.category === c ? 1 : 0)), chain: (r) => CHAINS.map((c) => (r.chains.includes(c) ? 1 : 0)),
   };
   let CATS = [], CHAINS = [];
@@ -146,7 +146,7 @@
   /** Greedy forward selection: a term stays only when it beats the held-out error without it. */
   function selectTerms(rows, kind) {
     const score = kind === 'value' ? (t) => valueError(rows, t) : (t) => oddsScore(rows, t).logloss;
-    let kept = ['size'], best = score(kept); const log = [{ term: 'size', without: null, with: best, kept: true }], pool = ['age', 'growth', 'chains', 'family', 'category', 'chain'];
+    let kept = ['size'], best = score(kept); const log = [{ term: 'size', without: null, with: best, kept: true }], pool = ['age', 'tracked', 'growth', 'chains', 'curve', 'family', 'category', 'chain'];
     while (pool.length) {
       const tries = pool.map((t) => ({ t, s: score(kept.concat([t])) })).sort((a, b) => a.s - b.s);
       for (const tr of tries) if (tr !== tries[0] || tr.s >= best * 0.995) log.push({ term: tr.t, without: best, with: tr.s, kept: false });
